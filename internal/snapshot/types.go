@@ -29,6 +29,9 @@ type Pane struct {
 	RestoreCmd  string         `json:"restore_cmd,omitempty"`
 	Scrollback  *ScrollbackRef `json:"scrollback,omitempty"`
 	IsActive    bool           `json:"is_active"`
+	// DiscardAfterRestore marks a helper pane (e.g. a sidebar) that is created so
+	// the saved layout applies, then closed once the session is restored.
+	DiscardAfterRestore bool `json:"discard_after_restore,omitempty"`
 }
 
 type ScrollbackRef struct {

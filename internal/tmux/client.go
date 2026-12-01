@@ -287,8 +287,10 @@ func (client *Client) CaptureSession(name string) (snapshot.SessionSnapshot, err
 				Index:       pIdx,
 				CurrentPath: parts[1],
 				CurrentCmd:  parts[2],
-				IsActive:    parts[3] == "1",
-				RestoreCmd:  strings.TrimSpace(restoreCmd),
+
+				DiscardAfterRestore: parts[2] == sidebarCommand,
+				IsActive:            parts[3] == "1",
+				RestoreCmd:          strings.TrimSpace(restoreCmd),
 			}
 			if pane.IsActive {
 				window.ActivePane = pane.Index
@@ -359,6 +361,9 @@ func (client *Client) RestoreSession(sessionSnapshot snapshot.SessionSnapshot) e
 
 	first := windows[0]
 
+	// A new session needs a running server, so hooks exist only if one does.
+	defer client.suspendSidebarHooks()()
+
 	_, err := client.runWithShellFallback(
 		newSessionArgs(sessionSnapshot.SessionName, first),
 		"",
@@ -421,7 +426,35 @@ func (client *Client) RestoreSession(sessionSnapshot snapshot.SessionSnapshot) e
 		return fmt.Errorf("select pane: %w", err)
 	}
 
+	// Last, because closing a pane renumbers the ones selected above.
+	for _, w := range windows {
+		client.killDiscardedPanes(sessionSnapshot.SessionName, w)
+	}
+
 	return nil
+}
+
+// killDiscardedPanes closes the window's discard_after_restore panes. A window
+// holding only such panes is left alone so it is not destroyed.
+func (client *Client) killDiscardedPanes(sessionName string, window snapshot.Window) {
+	var discarded []int
+
+	for _, pane := range window.Panes {
+		if isDiscarded(pane) {
+			discarded = append(discarded, pane.Index)
+		}
+	}
+
+	if len(discarded) == len(window.Panes) {
+		return
+	}
+
+	// Highest first, so earlier kills do not renumber later targets.
+	sort.Sort(sort.Reverse(sort.IntSlice(discarded)))
+
+	for _, index := range discarded {
+		_, _ = client.Output("kill-pane", "-t", sessionPaneTarget(sessionName, window.Index, index))
+	}
 }
 
 func newSessionArgs(sessionName string, w snapshot.Window) []string {
@@ -613,7 +646,7 @@ func (client *Client) restoreWindowCommands(
 
 	for _, pane := range panes {
 		cmd := normalizedCommand(pane.RestoreCmd, pane.CurrentCmd)
-		if strings.TrimSpace(cmd) == "" {
+		if isDiscarded(pane) || strings.TrimSpace(cmd) == "" {
 			continue
 		}
 
